@@ -843,3 +843,108 @@ html, body {
   font-size: 0.74rem;
   color: var(--text-muted);
 }
+
+/* Odalar Listesi & Oda Ekleme */
+.sidebar-rooms {
+  padding: 12px 10px 6px;
+  border-bottom: 1px solid var(--border);
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.add-room-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.add-room-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.add-room-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.add-room-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-darkest);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  outline: none;
+}
+
+.add-room-form input:focus {
+  border-color: var(--accent);
+}
+
+.add-room-submit {
+  padding: 0 10px;
+  border: none;
+  border-radius: 5px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.room-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.room-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+
+.room-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.room-item.active {
+  background: rgba(88, 101, 242, 0.22);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.room-item-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-item-hash {
+  color: var(--text-muted);
+  font-weight: 700;
+}

@@ -13,12 +13,15 @@
   const appScreen = document.getElementById('app-screen');
   const joinForm = document.getElementById('join-form');
   const usernameInput = document.getElementById('username-input');
-  const roomInput = document.getElementById('room-input');
-  const randomRoomBtn = document.getElementById('random-room-btn');
   const joinMutedCheckbox = document.getElementById('join-muted-checkbox');
   const lobbyError = document.getElementById('lobby-error');
 
   const roomNameLabel = document.getElementById('room-name-label');
+  const channelTitleName = document.getElementById('channel-title-name');
+  const roomListEl = document.getElementById('room-list');
+  const addRoomBtn = document.getElementById('add-room-btn');
+  const addRoomForm = document.getElementById('add-room-form');
+  const newRoomInput = document.getElementById('new-room-input');
   const peerCountBadge = document.getElementById('peer-count-badge');
   const memberList = document.getElementById('member-list');
   const selfAvatar = document.getElementById('self-avatar');
@@ -134,18 +137,82 @@
   // Init from localStorage & URL
   usernameInput.value = localStorage.getItem('litecord_name') || '';
   const urlParams = new URLSearchParams(window.location.search);
-  const roomFromUrl = urlParams.get('oda');
-  if (roomFromUrl) {
-    roomInput.value = roomFromUrl;
-  } else {
-    roomInput.value = localStorage.getItem('litecord_room') || 'genel-oda';
+  const initialRoom = urlParams.get('oda') || 'genel';
+  let availableRooms = [{ name: initialRoom, count: 0 }];
+
+  function renderRoomList(roomsData) {
+    if (Array.isArray(roomsData)) {
+      availableRooms = roomsData;
+    }
+    roomListEl.innerHTML = '';
+
+    for (const r of availableRooms) {
+      const li = document.createElement('li');
+      li.className = 'room-item' + (r.name === currentRoom ? ' active' : '');
+
+      const left = document.createElement('div');
+      left.className = 'room-item-name';
+
+      const hash = document.createElement('span');
+      hash.className = 'room-item-hash';
+      hash.textContent = '#';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = r.name;
+
+      left.appendChild(hash);
+      left.appendChild(nameSpan);
+
+      const badge = document.createElement('span');
+      badge.className = 'count-badge';
+      badge.textContent = String(r.count);
+
+      li.appendChild(left);
+      li.appendChild(badge);
+
+      li.addEventListener('click', () => {
+        if (r.name !== currentRoom) {
+          switchRoom(r.name);
+        }
+      });
+
+      roomListEl.appendChild(li);
+    }
   }
 
-  randomRoomBtn.addEventListener('click', () => {
-    const words = ['kurt', 'kartal', 'yildiz', 'kaya', 'oyun', 'gece', 'mavim'];
-    const w = words[Math.floor(Math.random() * words.length)];
-    const num = Math.floor(100 + Math.random() * 900);
-    roomInput.value = `${w}-${num}`;
+  function switchRoom(targetRoom) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    stopScreenShare();
+    for (const id of Array.from(peers.keys())) {
+      removePeer(id);
+    }
+    currentRoom = targetRoom;
+    sendWs({
+      type: 'join',
+      room: targetRoom,
+      name: selfName,
+      muted,
+      deafened,
+    });
+  }
+
+  addRoomBtn.addEventListener('click', () => {
+    const willShow = addRoomForm.classList.contains('hidden');
+    addRoomForm.classList.toggle('hidden');
+    if (willShow) {
+      newRoomInput.value = '';
+      newRoomInput.focus();
+    }
+  });
+
+  addRoomForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = newRoomInput.value.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_çğıöşü]/g, '');
+    if (!raw) return;
+    addRoomForm.classList.add('hidden');
+    newRoomInput.value = '';
+    sendWs({ type: 'create-room', room: raw });
+    switchRoom(raw);
   });
 
   function showToast(text) {
@@ -836,17 +903,15 @@
     lobbyError.classList.add('hidden');
 
     const name = usernameInput.value.trim();
-    const room = roomInput.value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
-    if (!name || !room) {
-      showLobbyError('Lütfen geçerli bir kullanıcı adı ve oda kodu gir.');
+    if (!name) {
+      showLobbyError('Lütfen geçerli bir kullanıcı adı gir.');
       return;
     }
 
     localStorage.setItem('litecord_name', name);
-    localStorage.setItem('litecord_room', room);
 
     selfName = name;
-    currentRoom = room;
+    currentRoom = initialRoom;
     muted = joinMutedCheckbox.checked;
     deafened = false;
     speaking = false;
@@ -892,11 +957,17 @@
         lobbyScreen.classList.add('hidden');
         appScreen.classList.remove('hidden');
 
-        roomNameLabel.textContent = currentRoom;
+        roomNameLabel.textContent = 'LiteCord Sunucusu';
+        channelTitleName.textContent = currentRoom;
+        chatInput.placeholder = `#${currentRoom} odasına mesaj gönder...`;
         selfNameLabel.textContent = selfName;
         selfAvatar.textContent = getInitial(selfName);
         chatMessages.innerHTML = '';
         updateControlButtons();
+
+        if (Array.isArray(msg.rooms)) {
+          renderRoomList(msg.rooms);
+        }
 
         for (const histMsg of msg.history || []) {
           appendChatMessage(histMsg);
@@ -907,6 +978,11 @@
           createPeerConnection(peerInfo);
         }
         renderMemberList();
+        return;
+      }
+
+      if (msg.type === 'rooms-update') {
+        renderRoomList(msg.rooms);
         return;
       }
 

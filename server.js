@@ -55,16 +55,62 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// roomCode -> { peers: Map<id, PeerInfo>, history: Array<ChatMessage> }
+// roomCode -> { peers: Map<id, PeerInfo>, history: Array<ChatMessage>, permanent?: boolean }
 const rooms = new Map();
+const MAX_ROOMS = 30;
 
-function getOrCreateRoom(roomCode) {
+function sanitizeRoomName(raw) {
+  return (
+    String(raw || 'genel')
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-_çğıöşü]/g, '')
+      .slice(0, 24) || 'genel'
+  );
+}
+
+function getOrCreateRoom(roomCode, permanent = false) {
   let room = rooms.get(roomCode);
   if (!room) {
-    room = { peers: new Map(), history: [] };
+    if (rooms.size >= MAX_ROOMS) {
+      // Remove oldest empty non-permanent room if limit reached
+      for (const [key, r] of rooms.entries()) {
+        if (!r.permanent && r.peers.size === 0) {
+          rooms.delete(key);
+          break;
+        }
+      }
+    }
+    room = { peers: new Map(), history: [], permanent };
     rooms.set(roomCode, room);
   }
   return room;
+}
+
+// Default permanent room on the single server
+getOrCreateRoom('genel', true);
+
+function getRoomSummaries() {
+  const list = [];
+  for (const [name, room] of rooms.entries()) {
+    list.push({ name, count: room.peers.size });
+  }
+  list.sort((a, b) => {
+    if (a.name === 'genel') return -1;
+    if (b.name === 'genel') return 1;
+    return a.name.localeCompare(b.name, 'tr');
+  });
+  return list;
+}
+
+function broadcastRoomsUpdate() {
+  const raw = JSON.stringify({ type: 'rooms-update', rooms: getRoomSummaries() });
+  for (const client of wss.clients) {
+    if (client.readyState === client.OPEN) {
+      client.send(raw);
+    }
+  }
 }
 
 function sendJson(ws, payload) {
@@ -112,16 +158,19 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'create-room') {
+      const roomCode = sanitizeRoomName(msg.room);
+      getOrCreateRoom(roomCode, false);
+      broadcastRoomsUpdate();
+      return;
+    }
+
     if (msg.type === 'join') {
-      const roomCode = String(msg.room || 'genel')
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9-_]/g, '')
-        .slice(0, 32) || 'genel';
+      const roomCode = sanitizeRoomName(msg.room);
       const name = String(msg.name || 'Misafir').trim().slice(0, 24) || 'Misafir';
 
       if (currentRoomCode) {
-        leaveCurrentRoom();
+        leaveCurrentRoom(false);
       }
 
       currentRoomCode = roomCode;
@@ -146,6 +195,7 @@ wss.on('connection', (ws) => {
         room: roomCode,
         peers: existingPeers,
         history: room.history,
+        rooms: getRoomSummaries(),
       });
 
       broadcast(
@@ -156,6 +206,7 @@ wss.on('connection', (ws) => {
         },
         clientId
       );
+      broadcastRoomsUpdate();
       return;
     }
 
@@ -215,17 +266,17 @@ wss.on('connection', (ws) => {
     }
   });
 
-  function leaveCurrentRoom() {
+  function leaveCurrentRoom(notifyRooms = true) {
     if (!currentRoomCode) return;
     const room = rooms.get(currentRoomCode);
     if (room) {
       room.peers.delete(clientId);
       broadcast(room, { type: 'peer-left', peerId: clientId });
-      if (room.peers.size === 0) {
-        rooms.delete(currentRoomCode);
-      }
     }
     currentRoomCode = null;
+    if (notifyRooms) {
+      broadcastRoomsUpdate();
+    }
   }
 
   ws.on('close', leaveCurrentRoom);

@@ -809,3 +809,37 @@ html, body {
   accent-color: var(--accent);
   cursor: pointer;
 }
+
+.shortcut-row {
+  display: flex;
+  gap: 8px;
+}
+
+.shortcut-btn {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-darkest);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.shortcut-btn:hover {
+  border-color: var(--accent);
+}
+
+.shortcut-btn.recording {
+  border-color: var(--green);
+  background: rgba(35, 165, 90, 0.15);
+  color: #7ee7a8;
+}
+
+.setting-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}

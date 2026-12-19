@@ -40,6 +40,8 @@
   const micGainLabel = document.getElementById('mic-gain-label');
   const noiseSuppressionCb = document.getElementById('noise-suppression-cb');
   const echoCancellationCb = document.getElementById('echo-cancellation-cb');
+  const micShortcutBtn = document.getElementById('mic-shortcut-btn');
+  const clearShortcutBtn = document.getElementById('clear-shortcut-btn');
   const leaveBtn = document.getElementById('leave-btn');
   const copyInviteBtn = document.getElementById('copy-invite-btn');
 
@@ -69,6 +71,30 @@
   let micGainPct = Number(localStorage.getItem('litecord_mic_gain') ?? 100);
   let noiseSuppression = localStorage.getItem('litecord_ns') !== 'false';
   let echoCancellation = localStorage.getItem('litecord_ec') !== 'false';
+
+  const DEFAULT_SHORTCUT = { code: 'KeyM', alt: true, ctrl: false, shift: false, label: 'Alt + M' };
+  let micShortcut = DEFAULT_SHORTCUT;
+  try {
+    const savedSc = localStorage.getItem('litecord_mic_shortcut');
+    if (savedSc !== null) {
+      micShortcut = JSON.parse(savedSc);
+    }
+  } catch {}
+  let recordingShortcut = false;
+
+  function updateShortcutUI() {
+    if (recordingShortcut) {
+      micShortcutBtn.textContent = 'Tuşa basın... (İptal: Esc)';
+      micShortcutBtn.classList.add('recording');
+    } else {
+      micShortcutBtn.classList.remove('recording');
+      micShortcutBtn.textContent = micShortcut ? micShortcut.label : 'Atanmadı';
+    }
+    muteBtn.title = micShortcut
+      ? `Mikrofonu Kapat / Aç (${micShortcut.label})`
+      : 'Mikrofonu Kapat / Aç';
+  }
+  updateShortcutUI();
 
   micGainSlider.value = String(micGainPct);
   micGainLabel.textContent = `%${micGainPct}`;
@@ -1031,12 +1057,97 @@
   });
 
   closeSettingsBtn.addEventListener('click', () => {
+    recordingShortcut = false;
+    updateShortcutUI();
     settingsModal.classList.add('hidden');
   });
 
   settingsModal.addEventListener('click', (e) => {
     if (e.target === settingsModal) {
+      recordingShortcut = false;
+      updateShortcutUI();
       settingsModal.classList.add('hidden');
+    }
+  });
+
+  micShortcutBtn.addEventListener('click', () => {
+    recordingShortcut = !recordingShortcut;
+    updateShortcutUI();
+  });
+
+  clearShortcutBtn.addEventListener('click', () => {
+    recordingShortcut = false;
+    micShortcut = null;
+    localStorage.setItem('litecord_mic_shortcut', JSON.stringify(null));
+    updateShortcutUI();
+    showToast('Mikrofon kısayolu temizlendi.');
+  });
+
+  function formatKeyCode(code) {
+    if (code.startsWith('Key')) return code.slice(3);
+    if (code.startsWith('Digit')) return code.slice(5);
+    if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+    if (code === 'Space') return 'Space';
+    if (code === 'Backquote') return '"';
+    return code;
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (recordingShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.code === 'Escape') {
+        recordingShortcut = false;
+        updateShortcutUI();
+        return;
+      }
+
+      const modCodes = new Set([
+        'ControlLeft', 'ControlRight',
+        'ShiftLeft', 'ShiftRight',
+        'AltLeft', 'AltRight',
+        'MetaLeft', 'MetaRight',
+      ]);
+      if (modCodes.has(e.code)) return;
+
+      const parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      parts.push(formatKeyCode(e.code));
+
+      micShortcut = {
+        code: e.code,
+        ctrl: e.ctrlKey,
+        alt: e.altKey,
+        shift: e.shiftKey,
+        label: parts.join(' + '),
+      };
+      localStorage.setItem('litecord_mic_shortcut', JSON.stringify(micShortcut));
+      recordingShortcut = false;
+      updateShortcutUI();
+      showToast(`Kısayol ayarlandı: ${micShortcut.label}`);
+      return;
+    }
+
+    if (!micShortcut) return;
+    if (appScreen.classList.contains('hidden')) return;
+    if (!settingsModal.classList.contains('hidden')) return;
+
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (isTyping && !micShortcut.ctrl && !micShortcut.alt) return;
+
+    if (
+      e.code === micShortcut.code &&
+      e.ctrlKey === micShortcut.ctrl &&
+      e.altKey === micShortcut.alt &&
+      e.shiftKey === micShortcut.shift
+    ) {
+      e.preventDefault();
+      muteBtn.click();
+      showToast(muted ? 'Mikrofon kapatıldı' : 'Mikrofon açıldı');
     }
   });
 

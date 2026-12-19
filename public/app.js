@@ -18,12 +18,16 @@
 
   const roomNameLabel = document.getElementById('room-name-label');
   const channelTitleName = document.getElementById('channel-title-name');
-  const roomListEl = document.getElementById('room-list');
-  const addRoomBtn = document.getElementById('add-room-btn');
-  const addRoomForm = document.getElementById('add-room-form');
-  const newRoomInput = document.getElementById('new-room-input');
-  const peerCountBadge = document.getElementById('peer-count-badge');
-  const memberList = document.getElementById('member-list');
+  const textRoomListEl = document.getElementById('text-room-list');
+  const addTextRoomBtn = document.getElementById('add-text-room-btn');
+  const addTextRoomForm = document.getElementById('add-text-room-form');
+  const newTextRoomInput = document.getElementById('new-text-room-input');
+  const voiceRoomListEl = document.getElementById('voice-room-list');
+  const addVoiceRoomBtn = document.getElementById('add-voice-room-btn');
+  const addVoiceRoomForm = document.getElementById('add-voice-room-form');
+  const newVoiceRoomInput = document.getElementById('new-voice-room-input');
+  const leaveVoiceBtn = document.getElementById('leave-voice-btn');
+  const voiceStatusDot = document.getElementById('voice-status-dot');
   const selfAvatar = document.getElementById('self-avatar');
   const selfNameLabel = document.getElementById('self-name-label');
   const connectionStatusText = document.getElementById('connection-status-text');
@@ -60,7 +64,10 @@
   let ws = null;
   let selfId = null;
   let selfName = '';
-  let currentRoom = '';
+  let currentTextRoom = 'genel';
+  let currentVoiceRoom = null;
+  let textRoomsData = ['genel'];
+  let voiceRoomsData = [{ name: 'genel-sesli', peers: [] }];
   let rawMicStream = null;
   let localAudioStream = null;
   let localScreenStream = null;
@@ -137,18 +144,13 @@
   // Init from localStorage & URL
   usernameInput.value = localStorage.getItem('litecord_name') || '';
   const urlParams = new URLSearchParams(window.location.search);
-  const initialRoom = urlParams.get('oda') || 'genel';
-  let availableRooms = [{ name: initialRoom, count: 0 }];
+  const initialVoiceRoom = urlParams.get('oda') || 'genel-sesli';
 
-  function renderRoomList(roomsData) {
-    if (Array.isArray(roomsData)) {
-      availableRooms = roomsData;
-    }
-    roomListEl.innerHTML = '';
-
-    for (const r of availableRooms) {
+  function renderTextRoomList() {
+    textRoomListEl.innerHTML = '';
+    for (const rName of textRoomsData) {
       const li = document.createElement('li');
-      li.className = 'room-item' + (r.name === currentRoom ? ' active' : '');
+      li.className = 'room-item' + (rName === currentTextRoom ? ' active' : '');
 
       const left = document.createElement('div');
       left.className = 'room-item-name';
@@ -158,61 +160,212 @@
       hash.textContent = '#';
 
       const nameSpan = document.createElement('span');
-      nameSpan.textContent = r.name;
+      nameSpan.textContent = rName;
 
       left.appendChild(hash);
+      left.appendChild(nameSpan);
+      li.appendChild(left);
+
+      li.addEventListener('click', () => {
+        if (rName !== currentTextRoom) {
+          sendWs({ type: 'switch-text-room', room: rName });
+        }
+      });
+
+      textRoomListEl.appendChild(li);
+    }
+  }
+
+  function renderVoiceRoomList() {
+    voiceRoomListEl.innerHTML = '';
+    for (const vr of voiceRoomsData) {
+      const block = document.createElement('li');
+      block.className = 'voice-room-block';
+
+      const row = document.createElement('div');
+      row.className = 'room-item' + (vr.name === currentVoiceRoom ? ' active' : '');
+
+      const left = document.createElement('div');
+      left.className = 'room-item-name';
+
+      const icon = document.createElement('span');
+      icon.className = 'room-item-hash';
+      icon.textContent = '🔊';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = vr.name;
+
+      left.appendChild(icon);
       left.appendChild(nameSpan);
 
       const badge = document.createElement('span');
       badge.className = 'count-badge';
-      badge.textContent = String(r.count);
+      badge.textContent = String(vr.peers.length);
 
-      li.appendChild(left);
-      li.appendChild(badge);
+      row.appendChild(left);
+      row.appendChild(badge);
 
-      li.addEventListener('click', () => {
-        if (r.name !== currentRoom) {
-          switchRoom(r.name);
+      row.addEventListener('click', () => {
+        if (vr.name !== currentVoiceRoom) {
+          switchVoiceRoom(vr.name);
         }
       });
 
-      roomListEl.appendChild(li);
+      block.appendChild(row);
+
+      if (vr.peers.length > 0) {
+        const ul = document.createElement('ul');
+        ul.className = 'voice-room-members';
+        for (const p of vr.peers) {
+          const isSelf = p.id === selfId;
+          const m = isSelf
+            ? { id: selfId, name: `${selfName} (Sen)`, muted, deafened, speaking, screenSharing }
+            : p;
+
+          const wrap = document.createElement('li');
+          wrap.className = 'member-item-wrap';
+          wrap.dataset.peerId = m.id;
+
+          const mRow = document.createElement('div');
+          mRow.className = 'member-item';
+
+          const mLeft = document.createElement('div');
+          mLeft.className = 'member-left';
+
+          const av = document.createElement('div');
+          av.className = 'avatar' + (m.speaking && !m.muted ? ' speaking' : '');
+          av.textContent = getInitial(m.name);
+
+          const mName = document.createElement('span');
+          mName.className = 'member-name';
+          mName.textContent = m.name;
+
+          mLeft.appendChild(av);
+          mLeft.appendChild(mName);
+
+          const badges = document.createElement('div');
+          badges.className = 'member-badges';
+          renderMemberBadges(badges, m);
+
+          mRow.appendChild(mLeft);
+          mRow.appendChild(badges);
+          wrap.appendChild(mRow);
+
+          if (!isSelf && vr.name === currentVoiceRoom) {
+            const peerObj = peers.get(m.id);
+            const currentVol = peerObj ? peerObj.volume : getSavedUserVolume(m.name);
+
+            const volRow = document.createElement('div');
+            volRow.className = 'member-vol-row';
+
+            const volSlider = document.createElement('input');
+            volSlider.type = 'range';
+            volSlider.min = '0';
+            volSlider.max = '200';
+            volSlider.value = String(currentVol);
+            volSlider.className = 'member-vol-slider';
+            volSlider.title = `${m.name} ses seviyesi`;
+
+            const volLabel = document.createElement('span');
+            volLabel.className = 'member-vol-label';
+            volLabel.textContent = `%${currentVol}`;
+
+            volSlider.addEventListener('input', () => {
+              const val = Number(volSlider.value);
+              volLabel.textContent = `%${val}`;
+              setSavedUserVolume(m.name, val);
+              const po = peers.get(m.id);
+              if (po) {
+                po.volume = val;
+                if (po.gainNode) {
+                  po.gainNode.gain.value = deafened ? 0 : val / 100;
+                } else if (po.audioEl) {
+                  po.audioEl.volume = Math.min(1, val / 100);
+                }
+              }
+            });
+
+            volRow.appendChild(volSlider);
+            volRow.appendChild(volLabel);
+            wrap.appendChild(volRow);
+          }
+
+          ul.appendChild(wrap);
+        }
+        block.appendChild(ul);
+      }
+
+      voiceRoomListEl.appendChild(block);
     }
   }
 
-  function switchRoom(targetRoom) {
+  function switchVoiceRoom(targetVoiceRoom) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     stopScreenShare();
     for (const id of Array.from(peers.keys())) {
       removePeer(id);
     }
-    currentRoom = targetRoom;
     sendWs({
-      type: 'join',
-      room: targetRoom,
-      name: selfName,
+      type: 'join-voice',
+      room: targetVoiceRoom,
       muted,
       deafened,
     });
   }
 
-  addRoomBtn.addEventListener('click', () => {
-    const willShow = addRoomForm.classList.contains('hidden');
-    addRoomForm.classList.toggle('hidden');
+  leaveVoiceBtn.addEventListener('click', () => {
+    if (!currentVoiceRoom) return;
+    stopScreenShare();
+    for (const id of Array.from(peers.keys())) {
+      removePeer(id);
+    }
+    sendWs({ type: 'leave-voice' });
+  });
+
+  addTextRoomBtn.addEventListener('click', () => {
+    const willShow = addTextRoomForm.classList.contains('hidden');
+    addTextRoomForm.classList.toggle('hidden');
     if (willShow) {
-      newRoomInput.value = '';
-      newRoomInput.focus();
+      newTextRoomInput.value = '';
+      newTextRoomInput.focus();
     }
   });
 
-  addRoomForm.addEventListener('submit', (e) => {
+  addTextRoomForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    const raw = newRoomInput.value.trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_çğıöşü]/g, '');
+    const raw = newTextRoomInput.value
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-_çğıöşü]/g, '');
     if (!raw) return;
-    addRoomForm.classList.add('hidden');
-    newRoomInput.value = '';
-    sendWs({ type: 'create-room', room: raw });
-    switchRoom(raw);
+    addTextRoomForm.classList.add('hidden');
+    newTextRoomInput.value = '';
+    sendWs({ type: 'create-text-room', room: raw });
+    sendWs({ type: 'switch-text-room', room: raw });
+  });
+
+  addVoiceRoomBtn.addEventListener('click', () => {
+    const willShow = addVoiceRoomForm.classList.contains('hidden');
+    addVoiceRoomForm.classList.toggle('hidden');
+    if (willShow) {
+      newVoiceRoomInput.value = '';
+      newVoiceRoomInput.focus();
+    }
+  });
+
+  addVoiceRoomForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const raw = newVoiceRoomInput.value
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, '-')
+      .replace(/[^a-z0-9-_çğıöşü]/g, '');
+    if (!raw) return;
+    addVoiceRoomForm.classList.add('hidden');
+    newVoiceRoomInput.value = '';
+    sendWs({ type: 'create-voice-room', room: raw });
+    switchVoiceRoom(raw);
   });
 
   function showToast(text) {
@@ -323,112 +476,45 @@
     }
   }
 
-  function renderMemberList() {
-    const allMembers = [
-      {
-        id: selfId,
-        name: `${selfName} (Sen)`,
-        isSelf: true,
-        muted,
-        deafened,
-        speaking,
-        screenSharing,
-      },
-      ...Array.from(peers.values()).map((p) => ({ ...p.info, isSelf: false })),
-    ];
+  function updateVoiceStatusUI() {
+    if (currentVoiceRoom) {
+      connectionStatusText.textContent = `Ses Bağlı: ${currentVoiceRoom}`;
+      voiceStatusDot.classList.add('connected');
+      leaveVoiceBtn.classList.remove('hidden');
+    } else {
+      connectionStatusText.textContent = 'Sesli odada değilsin';
+      voiceStatusDot.classList.remove('connected');
+      leaveVoiceBtn.classList.add('hidden');
+    }
+  }
 
-    peerCountBadge.textContent = String(allMembers.length);
+  function renderMemberList() {
     selfAvatar.className = 'avatar' + (speaking && !muted ? ' speaking' : '');
 
-    // In-place update if same member IDs (keeps volume slider drag smooth)
-    const existingIds = Array.from(memberList.children).map((el) => el.dataset.peerId);
-    const nextIds = allMembers.map((m) => m.id || '');
-    const sameOrder =
-      existingIds.length === nextIds.length && existingIds.every((id, i) => id === nextIds[i]);
+    // Update active voice room members in-place (keeps volume slider drag smooth)
+    const selfState = {
+      id: selfId,
+      muted,
+      deafened,
+      speaking,
+      screenSharing,
+    };
 
-    if (sameOrder) {
-      allMembers.forEach((m, idx) => {
-        const wrap = memberList.children[idx];
-        const av = wrap.querySelector('.avatar');
-        const badges = wrap.querySelector('.member-badges');
-        if (av) av.className = 'avatar' + (m.speaking && !m.muted ? ' speaking' : '');
-        if (badges) renderMemberBadges(badges, m);
-      });
-      return;
-    }
-
-    memberList.innerHTML = '';
-
-    for (const m of allMembers) {
-      const wrap = document.createElement('li');
-      wrap.className = 'member-item-wrap';
-      wrap.dataset.peerId = m.id || '';
-
-      const row = document.createElement('div');
-      row.className = 'member-item';
-
-      const left = document.createElement('div');
-      left.className = 'member-left';
-
-      const av = document.createElement('div');
-      av.className = 'avatar' + (m.speaking && !m.muted ? ' speaking' : '');
-      av.textContent = getInitial(m.name);
-
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'member-name';
-      nameSpan.textContent = m.name;
-
-      left.appendChild(av);
-      left.appendChild(nameSpan);
-
-      const badges = document.createElement('div');
-      badges.className = 'member-badges';
-      renderMemberBadges(badges, m);
-
-      row.appendChild(left);
-      row.appendChild(badges);
-      wrap.appendChild(row);
-
-      if (!m.isSelf) {
-        const peerObj = peers.get(m.id);
-        const currentVol = peerObj ? peerObj.volume : getSavedUserVolume(m.name);
-
-        const volRow = document.createElement('div');
-        volRow.className = 'member-vol-row';
-
-        const volSlider = document.createElement('input');
-        volSlider.type = 'range';
-        volSlider.min = '0';
-        volSlider.max = '200';
-        volSlider.value = String(currentVol);
-        volSlider.className = 'member-vol-slider';
-        volSlider.title = `${m.name} ses seviyesi`;
-
-        const volLabel = document.createElement('span');
-        volLabel.className = 'member-vol-label';
-        volLabel.textContent = `%${currentVol}`;
-
-        volSlider.addEventListener('input', () => {
-          const val = Number(volSlider.value);
-          volLabel.textContent = `%${val}`;
-          setSavedUserVolume(m.name, val);
-          const p = peers.get(m.id);
-          if (p) {
-            p.volume = val;
-            if (p.gainNode) {
-              p.gainNode.gain.value = deafened ? 0 : val / 100;
-            } else if (p.audioEl) {
-              p.audioEl.volume = Math.min(1, val / 100);
-            }
-          }
-        });
-
-        volRow.appendChild(volSlider);
-        volRow.appendChild(volLabel);
-        wrap.appendChild(volRow);
+    const wraps = voiceRoomListEl.querySelectorAll('.member-item-wrap');
+    for (const wrap of wraps) {
+      const pid = wrap.dataset.peerId;
+      let m = null;
+      if (pid === selfId) {
+        m = selfState;
+      } else {
+        const p = peers.get(pid);
+        if (p) m = p.info;
       }
-
-      memberList.appendChild(wrap);
+      if (!m) continue;
+      const av = wrap.querySelector('.avatar');
+      const badges = wrap.querySelector('.member-badges');
+      if (av) av.className = 'avatar' + (m.speaking && !m.muted ? ' speaking' : '');
+      if (badges) renderMemberBadges(badges, m);
     }
   }
 
@@ -911,7 +997,8 @@
     localStorage.setItem('litecord_name', name);
 
     selfName = name;
-    currentRoom = initialRoom;
+    currentTextRoom = 'genel';
+    currentVoiceRoom = initialVoiceRoom;
     muted = joinMutedCheckbox.checked;
     deafened = false;
     speaking = false;
@@ -932,11 +1019,11 @@
     ws = new WebSocket(`${proto}//${location.host}`);
 
     ws.onopen = () => {
-      connectionStatusText.textContent = 'Ses & Sohbet Aktif';
       sendWs({
-        type: 'join',
-        room: currentRoom,
+        type: 'join-server',
         name: selfName,
+        textRoom: currentTextRoom,
+        voiceRoom: currentVoiceRoom,
         muted,
         deafened,
       });
@@ -950,46 +1037,77 @@
         return;
       }
 
-      if (msg.type === 'joined') {
+      if (msg.type === 'server-joined') {
         selfId = msg.selfId;
-        currentRoom = msg.room;
+        currentTextRoom = msg.textRoom;
+        textRoomsData = msg.textRooms || ['genel'];
+        voiceRoomsData = msg.voiceRooms || [];
 
         lobbyScreen.classList.add('hidden');
         appScreen.classList.remove('hidden');
 
         roomNameLabel.textContent = 'LiteCord Sunucusu';
-        channelTitleName.textContent = currentRoom;
-        chatInput.placeholder = `#${currentRoom} odasına mesaj gönder...`;
+        channelTitleName.textContent = currentTextRoom;
+        chatInput.placeholder = `#${currentTextRoom} odasına mesaj gönder...`;
         selfNameLabel.textContent = selfName;
         selfAvatar.textContent = getInitial(selfName);
         chatMessages.innerHTML = '';
         updateControlButtons();
 
-        if (Array.isArray(msg.rooms)) {
-          renderRoomList(msg.rooms);
-        }
+        renderTextRoomList();
+        renderVoiceRoomList();
 
         for (const histMsg of msg.history || []) {
           appendChatMessage(histMsg);
         }
-        appendSystemMessage(`"${currentRoom}" odasına katıldın.`);
-
-        for (const peerInfo of msg.peers || []) {
-          createPeerConnection(peerInfo);
-        }
-        renderMemberList();
+        appendSystemMessage(`Sunucuya katıldın. (#${currentTextRoom})`);
         return;
       }
 
-      if (msg.type === 'rooms-update') {
-        renderRoomList(msg.rooms);
+      if (msg.type === 'text-room-joined') {
+        currentTextRoom = msg.room;
+        channelTitleName.textContent = currentTextRoom;
+        chatInput.placeholder = `#${currentTextRoom} odasına mesaj gönder...`;
+        chatMessages.innerHTML = '';
+        renderTextRoomList();
+        for (const histMsg of msg.history || []) {
+          appendChatMessage(histMsg);
+        }
+        appendSystemMessage(`#${currentTextRoom} metin odasına geçtin.`);
+        return;
+      }
+
+      if (msg.type === 'voice-joined') {
+        currentVoiceRoom = msg.room;
+        updateVoiceStatusUI();
+        for (const peerInfo of msg.peers || []) {
+          createPeerConnection(peerInfo);
+        }
+        renderVoiceRoomList();
+        appendSystemMessage(`"${currentVoiceRoom}" sesli odasına bağlandın.`);
+        return;
+      }
+
+      if (msg.type === 'voice-left') {
+        currentVoiceRoom = null;
+        updateVoiceStatusUI();
+        renderVoiceRoomList();
+        appendSystemMessage('Sesli odadan ayrıldın.');
+        return;
+      }
+
+      if (msg.type === 'channels-update') {
+        textRoomsData = msg.textRooms || textRoomsData;
+        voiceRoomsData = msg.voiceRooms || voiceRoomsData;
+        renderTextRoomList();
+        renderVoiceRoomList();
         return;
       }
 
       if (msg.type === 'peer-joined') {
         createPeerConnection(msg.peer);
-        renderMemberList();
-        appendSystemMessage(`${msg.peer.name} odaya katıldı.`);
+        renderVoiceRoomList();
+        appendSystemMessage(`${msg.peer.name} sesli odaya katıldı.`);
         return;
       }
 
@@ -997,7 +1115,8 @@
         const p = peers.get(msg.peerId);
         const leftName = p ? p.info.name : 'Bir kullanıcı';
         removePeer(msg.peerId);
-        appendSystemMessage(`${leftName} odadan ayrıldı.`);
+        renderVoiceRoomList();
+        appendSystemMessage(`${leftName} sesli odadan ayrıldı.`);
         return;
       }
 
@@ -1019,7 +1138,9 @@
       }
 
       if (msg.type === 'chat') {
-        appendChatMessage(msg.message);
+        if (!msg.message.room || msg.message.room === currentTextRoom) {
+          appendChatMessage(msg.message);
+        }
       }
     };
 
@@ -1084,7 +1205,9 @@
   topScreenBtn.addEventListener('click', toggleScreenShare);
 
   copyInviteBtn.addEventListener('click', async () => {
-    const inviteUrl = `${location.origin}/?oda=${encodeURIComponent(currentRoom)}`;
+    const inviteUrl = currentVoiceRoom
+      ? `${location.origin}/?oda=${encodeURIComponent(currentVoiceRoom)}`
+      : location.origin;
     try {
       await navigator.clipboard.writeText(inviteUrl);
       showToast('Davet linki kopyalandı!');

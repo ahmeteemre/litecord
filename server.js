@@ -7,6 +7,7 @@ const { WebSocketServer } = require('ws');
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_HISTORY = 50;
+const MAX_ROOMS = 30;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -23,7 +24,7 @@ const server = http.createServer((req, res) => {
 
   if (urlPath === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true, textRooms: textRooms.size, voiceRooms: voiceRooms.size }));
     return;
   }
 
@@ -36,7 +37,6 @@ const server = http.createServer((req, res) => {
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
-      // SPA fallback for room links like /oda/abc
       filePath = path.join(PUBLIC_DIR, 'index.html');
     }
 
@@ -55,78 +55,59 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// roomCode -> { peers: Map<id, PeerInfo>, history: Array<ChatMessage>, permanent?: boolean }
-const rooms = new Map();
-const MAX_ROOMS = 30;
+// Text rooms: name -> { history: Array<ChatMessage>, permanent: boolean }
+const textRooms = new Map();
+// Voice rooms: name -> { peers: Map<id, PeerInfo>, permanent: boolean }
+const voiceRooms = new Map();
 
-function sanitizeRoomName(raw) {
+function sanitizeRoomName(raw, fallback = 'genel') {
   return (
-    String(raw || 'genel')
+    String(raw || fallback)
       .trim()
       .toLowerCase()
       .replace(/\s+/g, '-')
       .replace(/[^a-z0-9-_çğıöşü]/g, '')
-      .slice(0, 24) || 'genel'
+      .slice(0, 24) || fallback
   );
 }
 
-function getOrCreateRoom(roomCode, permanent = false) {
-  let room = rooms.get(roomCode);
+function getOrCreateTextRoom(name, permanent = false) {
+  let room = textRooms.get(name);
   if (!room) {
-    if (rooms.size >= MAX_ROOMS) {
-      // Remove oldest empty non-permanent room if limit reached
-      for (const [key, r] of rooms.entries()) {
-        if (!r.permanent && r.peers.size === 0) {
-          rooms.delete(key);
+    if (textRooms.size >= MAX_ROOMS) {
+      for (const [k, r] of textRooms.entries()) {
+        if (!r.permanent) {
+          textRooms.delete(k);
           break;
         }
       }
     }
-    room = { peers: new Map(), history: [], permanent };
-    rooms.set(roomCode, room);
+    room = { history: [], permanent };
+    textRooms.set(name, room);
   }
   return room;
 }
 
-// Default permanent room on the single server
-getOrCreateRoom('genel', true);
-
-function getRoomSummaries() {
-  const list = [];
-  for (const [name, room] of rooms.entries()) {
-    list.push({ name, count: room.peers.size });
-  }
-  list.sort((a, b) => {
-    if (a.name === 'genel') return -1;
-    if (b.name === 'genel') return 1;
-    return a.name.localeCompare(b.name, 'tr');
-  });
-  return list;
-}
-
-function broadcastRoomsUpdate() {
-  const raw = JSON.stringify({ type: 'rooms-update', rooms: getRoomSummaries() });
-  for (const client of wss.clients) {
-    if (client.readyState === client.OPEN) {
-      client.send(raw);
+function getOrCreateVoiceRoom(name, permanent = false) {
+  let room = voiceRooms.get(name);
+  if (!room) {
+    if (voiceRooms.size >= MAX_ROOMS) {
+      for (const [k, r] of voiceRooms.entries()) {
+        if (!r.permanent && r.peers.size === 0) {
+          voiceRooms.delete(k);
+          break;
+        }
+      }
     }
+    room = { peers: new Map(), permanent };
+    voiceRooms.set(name, room);
   }
+  return room;
 }
 
-function sendJson(ws, payload) {
-  if (ws.readyState === ws.OPEN) {
-    ws.send(JSON.stringify(payload));
-  }
-}
-
-function broadcast(room, payload, excludeId = null) {
-  const raw = JSON.stringify(payload);
-  for (const [id, peer] of room.peers.entries()) {
-    if (id !== excludeId && peer.ws.readyState === peer.ws.OPEN) {
-      peer.ws.send(raw);
-    }
-  }
-}
+// Default permanent rooms on the single server
+getOrCreateTextRoom('genel', true);
+getOrCreateVoiceRoom('genel-sesli', true);
 
 function serializePeer(peer) {
   return {
@@ -139,16 +120,118 @@ function serializePeer(peer) {
   };
 }
 
+function getChannelsSummary() {
+  const texts = Array.from(textRooms.keys()).sort((a, b) => {
+    if (a === 'genel') return -1;
+    if (b === 'genel') return 1;
+    return a.localeCompare(b, 'tr');
+  });
+
+  const voices = Array.from(voiceRooms.entries())
+    .map(([name, r]) => ({
+      name,
+      peers: Array.from(r.peers.values()).map(serializePeer),
+    }))
+    .sort((a, b) => {
+      if (a.name === 'genel-sesli') return -1;
+      if (b.name === 'genel-sesli') return 1;
+      return a.name.localeCompare(b.name, 'tr');
+    });
+
+  return { textRooms: texts, voiceRooms: voices };
+}
+
+function sendJson(ws, payload) {
+  if (ws.readyState === ws.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastToVoiceRoom(room, payload, excludeId = null) {
+  const raw = JSON.stringify(payload);
+  for (const [id, peer] of room.peers.entries()) {
+    if (id !== excludeId && peer.ws.readyState === peer.ws.OPEN) {
+      peer.ws.send(raw);
+    }
+  }
+}
+
+function broadcastToAll(payload) {
+  const raw = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    if (client.readyState === client.OPEN) {
+      client.send(raw);
+    }
+  }
+}
+
+function broadcastChannelsUpdate() {
+  broadcastToAll({ type: 'channels-update', ...getChannelsSummary() });
+}
+
 const wss = new WebSocketServer({ server });
 
 wss.on('connection', (ws) => {
   const clientId = crypto.randomUUID();
-  let currentRoomCode = null;
+  let clientName = 'Misafir';
+  let currentTextRoom = null;
+  let currentVoiceRoom = null;
   let isAlive = true;
 
   ws.on('pong', () => {
     isAlive = true;
   });
+
+  function leaveVoiceRoom(notifyChannels = true) {
+    if (!currentVoiceRoom) return;
+    const vRoom = voiceRooms.get(currentVoiceRoom);
+    if (vRoom) {
+      vRoom.peers.delete(clientId);
+      broadcastToVoiceRoom(vRoom, { type: 'peer-left', peerId: clientId });
+    }
+    currentVoiceRoom = null;
+    if (notifyChannels) {
+      broadcastChannelsUpdate();
+    }
+  }
+
+  function joinVoiceRoom(roomName, muted, deafened) {
+    const targetName = sanitizeRoomName(roomName, 'genel-sesli');
+    if (currentVoiceRoom) {
+      leaveVoiceRoom(false);
+    }
+
+    currentVoiceRoom = targetName;
+    const vRoom = getOrCreateVoiceRoom(targetName);
+    const peer = {
+      id: clientId,
+      name: clientName,
+      ws,
+      muted: Boolean(muted),
+      deafened: Boolean(deafened),
+      speaking: false,
+      screenSharing: false,
+    };
+
+    const existingPeers = Array.from(vRoom.peers.values()).map(serializePeer);
+    vRoom.peers.set(clientId, peer);
+
+    sendJson(ws, {
+      type: 'voice-joined',
+      room: targetName,
+      peers: existingPeers,
+    });
+
+    broadcastToVoiceRoom(
+      vRoom,
+      {
+        type: 'peer-joined',
+        peer: serializePeer(peer),
+      },
+      clientId
+    );
+    broadcastChannelsUpdate();
+  }
 
   ws.on('message', (raw) => {
     let msg;
@@ -158,66 +241,95 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    if (msg.type === 'create-room') {
-      const roomCode = sanitizeRoomName(msg.room);
-      getOrCreateRoom(roomCode, false);
-      broadcastRoomsUpdate();
-      return;
-    }
-
-    if (msg.type === 'join') {
-      const roomCode = sanitizeRoomName(msg.room);
-      const name = String(msg.name || 'Misafir').trim().slice(0, 24) || 'Misafir';
-
-      if (currentRoomCode) {
-        leaveCurrentRoom(false);
-      }
-
-      currentRoomCode = roomCode;
-      const room = getOrCreateRoom(roomCode);
-
-      const peer = {
-        id: clientId,
-        name,
-        ws,
-        muted: Boolean(msg.muted),
-        deafened: Boolean(msg.deafened),
-        speaking: false,
-        screenSharing: false,
-      };
-
-      const existingPeers = Array.from(room.peers.values()).map(serializePeer);
-      room.peers.set(clientId, peer);
+    if (msg.type === 'join-server') {
+      clientName = String(msg.name || 'Misafir').trim().slice(0, 24) || 'Misafir';
+      const tName = sanitizeRoomName(msg.textRoom, 'genel');
+      currentTextRoom = tName;
+      const tRoom = getOrCreateTextRoom(tName);
 
       sendJson(ws, {
-        type: 'joined',
+        type: 'server-joined',
         selfId: clientId,
-        room: roomCode,
-        peers: existingPeers,
-        history: room.history,
-        rooms: getRoomSummaries(),
+        textRoom: tName,
+        history: tRoom.history,
+        ...getChannelsSummary(),
       });
 
-      broadcast(
-        room,
-        {
-          type: 'peer-joined',
-          peer: serializePeer(peer),
-        },
-        clientId
-      );
-      broadcastRoomsUpdate();
+      const vName = sanitizeRoomName(msg.voiceRoom, 'genel-sesli');
+      joinVoiceRoom(vName, msg.muted, msg.deafened);
       return;
     }
 
-    if (!currentRoomCode) return;
-    const room = rooms.get(currentRoomCode);
-    if (!room) return;
-    const selfPeer = room.peers.get(clientId);
+    if (msg.type === 'create-text-room') {
+      const name = sanitizeRoomName(msg.room, 'yeni-oda');
+      getOrCreateTextRoom(name, false);
+      broadcastChannelsUpdate();
+      return;
+    }
+
+    if (msg.type === 'create-voice-room') {
+      const name = sanitizeRoomName(msg.room, 'sesli-oda');
+      getOrCreateVoiceRoom(name, false);
+      broadcastChannelsUpdate();
+      return;
+    }
+
+    if (msg.type === 'switch-text-room') {
+      const tName = sanitizeRoomName(msg.room, 'genel');
+      currentTextRoom = tName;
+      const tRoom = getOrCreateTextRoom(tName);
+      sendJson(ws, {
+        type: 'text-room-joined',
+        room: tName,
+        history: tRoom.history,
+      });
+      return;
+    }
+
+    if (msg.type === 'join-voice') {
+      joinVoiceRoom(msg.room, msg.muted, msg.deafened);
+      return;
+    }
+
+    if (msg.type === 'leave-voice') {
+      leaveVoiceRoom(true);
+      sendJson(ws, { type: 'voice-left' });
+      return;
+    }
+
+    if (msg.type === 'chat') {
+      if (!currentTextRoom) return;
+      const tRoom = textRooms.get(currentTextRoom);
+      if (!tRoom) return;
+      const text = String(msg.text || '').trim().slice(0, 2000);
+      if (!text) return;
+
+      const chatMsg = {
+        id: crypto.randomUUID(),
+        room: currentTextRoom,
+        senderId: clientId,
+        senderName: clientName,
+        text,
+        timestamp: Date.now(),
+      };
+
+      tRoom.history.push(chatMsg);
+      if (tRoom.history.length > MAX_HISTORY) {
+        tRoom.history.shift();
+      }
+
+      broadcastToAll({ type: 'chat', message: chatMsg });
+      return;
+    }
+
+    if (!currentVoiceRoom) return;
+    const vRoom = voiceRooms.get(currentVoiceRoom);
+    if (!vRoom) return;
+    const selfPeer = vRoom.peers.get(clientId);
     if (!selfPeer) return;
 
     if (msg.type === 'signal') {
-      const target = room.peers.get(msg.targetId);
+      const target = vRoom.peers.get(msg.targetId);
       if (target) {
         sendJson(target.ws, {
           type: 'signal',
@@ -234,8 +346,8 @@ wss.on('connection', (ws) => {
       if (typeof msg.speaking === 'boolean') selfPeer.speaking = msg.speaking;
       if (typeof msg.screenSharing === 'boolean') selfPeer.screenSharing = msg.screenSharing;
 
-      broadcast(
-        room,
+      broadcastToVoiceRoom(
+        vRoom,
         {
           type: 'peer-state',
           peer: serializePeer(selfPeer),
@@ -244,43 +356,15 @@ wss.on('connection', (ws) => {
       );
       return;
     }
-
-    if (msg.type === 'chat') {
-      const text = String(msg.text || '').trim().slice(0, 2000);
-      if (!text) return;
-
-      const chatMsg = {
-        id: crypto.randomUUID(),
-        senderId: clientId,
-        senderName: selfPeer.name,
-        text,
-        timestamp: Date.now(),
-      };
-
-      room.history.push(chatMsg);
-      if (room.history.length > MAX_HISTORY) {
-        room.history.shift();
-      }
-
-      broadcast(room, { type: 'chat', message: chatMsg });
-    }
   });
 
-  function leaveCurrentRoom(notifyRooms = true) {
-    if (!currentRoomCode) return;
-    const room = rooms.get(currentRoomCode);
-    if (room) {
-      room.peers.delete(clientId);
-      broadcast(room, { type: 'peer-left', peerId: clientId });
-    }
-    currentRoomCode = null;
-    if (notifyRooms) {
-      broadcastRoomsUpdate();
-    }
+  function cleanupClient() {
+    leaveVoiceRoom(true);
+    currentTextRoom = null;
   }
 
-  ws.on('close', leaveCurrentRoom);
-  ws.on('error', leaveCurrentRoom);
+  ws.on('close', cleanupClient);
+  ws.on('error', cleanupClient);
 
   ws._heartbeatCheck = () => {
     if (!isAlive) {

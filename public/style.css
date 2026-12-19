@@ -948,3 +948,33 @@ html, body {
   color: var(--text-muted);
   font-weight: 700;
 }
+
+.voice-room-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.voice-room-members {
+  list-style: none;
+  padding-left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.voice-leave-mini {
+  border: none;
+  background: rgba(242, 63, 67, 0.16);
+  color: #ff9fa1;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.voice-leave-mini:hover {
+  background: var(--red);
+  color: #fff;
+}

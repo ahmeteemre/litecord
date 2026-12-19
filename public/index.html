@@ -63,29 +63,36 @@
 
       <div class="sidebar-rooms">
         <div class="section-title">
-          <span>ODALAR</span>
-          <button id="add-room-btn" class="add-room-btn" title="Yeni Oda Ekle">+</button>
+          <span>METİN ODALARI</span>
+          <button id="add-text-room-btn" class="add-room-btn" title="Yeni Metin Odası Ekle">+</button>
         </div>
-        <form id="add-room-form" class="add-room-form hidden">
-          <input id="new-room-input" type="text" maxlength="24" placeholder="Oda adı (ör: oyun)" />
+        <form id="add-text-room-form" class="add-room-form hidden">
+          <input id="new-text-room-input" type="text" maxlength="24" placeholder="Metin odası (ör: sohbet)" />
           <button type="submit" class="add-room-submit">Ekle</button>
         </form>
-        <ul id="room-list" class="room-list"></ul>
+        <ul id="text-room-list" class="room-list"></ul>
       </div>
 
       <div class="sidebar-section">
         <div class="section-title">
-          <span>ODADAKİLER</span>
-          <span id="peer-count-badge" class="count-badge">1</span>
+          <span>SESLİ ODALAR</span>
+          <button id="add-voice-room-btn" class="add-room-btn" title="Yeni Sesli Oda Ekle">+</button>
         </div>
-        <ul id="member-list" class="member-list"></ul>
+        <form id="add-voice-room-form" class="add-room-form hidden">
+          <input id="new-voice-room-input" type="text" maxlength="24" placeholder="Sesli oda (ör: oyun)" />
+          <button type="submit" class="add-room-submit">Ekle</button>
+        </form>
+        <ul id="voice-room-list" class="room-list"></ul>
       </div>
 
       <div class="sidebar-section compact-tips">
-        <div class="section-title">BAĞLANTI</div>
+        <div class="section-title">
+          <span>SES BAĞLANTISI</span>
+          <button id="leave-voice-btn" class="voice-leave-mini hidden" title="Sesli odadan ayrıl">Ayrıl</button>
+        </div>
         <div class="status-pill">
-          <span class="status-dot connected"></span>
-          <span id="connection-status-text">Ses &amp; Sohbet Aktif</span>
+          <span id="voice-status-dot" class="status-dot connected"></span>
+          <span id="connection-status-text">Ses Bağlı</span>
         </div>
       </div>
 

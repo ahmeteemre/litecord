@@ -47,6 +47,10 @@
   const micGainLabel = document.getElementById('mic-gain-label');
   const noiseSuppressionCb = document.getElementById('noise-suppression-cb');
   const echoCancellationCb = document.getElementById('echo-cancellation-cb');
+  const noiseGateSlider = document.getElementById('noise-gate-slider');
+  const noiseGateLabel = document.getElementById('noise-gate-label');
+  const micMeterFill = document.getElementById('mic-meter-fill');
+  const micGateMarker = document.getElementById('mic-gate-marker');
   const micShortcutBtn = document.getElementById('mic-shortcut-btn');
   const clearShortcutBtn = document.getElementById('clear-shortcut-btn');
   const leaveBtn = document.getElementById('leave-btn');
@@ -81,6 +85,24 @@
   let micGainPct = Number(localStorage.getItem('litecord_mic_gain') ?? 100);
   let noiseSuppression = localStorage.getItem('litecord_ns') !== 'false';
   let echoCancellation = localStorage.getItem('litecord_ec') !== 'false';
+  let noiseGateThreshold = Number(localStorage.getItem('litecord_noise_gate') ?? 16);
+
+  function updateNoiseGateUI() {
+    noiseGateSlider.value = String(noiseGateThreshold);
+    const pct = (noiseGateThreshold / 60) * 100;
+    micGateMarker.style.left = `${pct}%`;
+    micGateMarker.style.display = noiseGateThreshold > 0 ? 'block' : 'none';
+    if (noiseGateThreshold === 0) {
+      noiseGateLabel.textContent = 'Kapalı';
+    } else if (noiseGateThreshold <= 12) {
+      noiseGateLabel.textContent = `Düşük (${noiseGateThreshold})`;
+    } else if (noiseGateThreshold <= 24) {
+      noiseGateLabel.textContent = `Orta (${noiseGateThreshold})`;
+    } else {
+      noiseGateLabel.textContent = `Güçlü (${noiseGateThreshold})`;
+    }
+  }
+  updateNoiseGateUI();
 
   const DEFAULT_SHORTCUT = { code: 'KeyM', alt: true, ctrl: false, shift: false, label: 'Alt + M' };
   let micShortcut = DEFAULT_SHORTCUT;
@@ -116,8 +138,15 @@
   let vadInterval = null;
   let audioContext = null;
   let micGainNode = null;
+  let noiseGateNode = null;
+  let highPassNode = null;
+  let lowPassNode = null;
+  let compressorNode = null;
+  let micAnalyserNode = null;
   let micDestNode = null;
   let micSourceNode = null;
+  let gateOpen = false;
+  let gateHoldUntil = 0;
   let toastTimer = null;
 
   function getAudioContext() {
@@ -547,35 +576,72 @@
     renderMemberList();
   }
 
-  // Voice Activity Detection & Mic Gain Pipeline (lightweight)
-  function startVAD(stream) {
+  // Voice Activity Detection, Noise Gate & Live Meter (lightweight)
+  function startVAD(analyser) {
     stopVAD();
     try {
       const ctx = getAudioContext();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-
-      const data = new Uint8Array(analyser.frequencyBinCount);
+      const timeData = new Uint8Array(analyser.fftSize);
       vadInterval = setInterval(() => {
         if (muted || deafened) {
+          if (gateOpen && noiseGateNode) {
+            gateOpen = false;
+            noiseGateNode.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+          }
           if (speaking) {
             speaking = false;
             broadcastState();
           }
+          if (!settingsModal.classList.contains('hidden')) {
+            micMeterFill.style.width = '0%';
+            micMeterFill.classList.remove('open');
+          }
           return;
         }
-        analyser.getByteFrequencyData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) sum += data[i];
-        const avg = sum / data.length;
-        const nowSpeaking = avg > 14;
+
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const v = (timeData[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        // Scale RMS (0..1) into 0..60 range for intuitive threshold matching
+        const level = Math.min(60, Math.round(rms * 220));
+        const now = performance.now();
+
+        if (noiseGateThreshold === 0) {
+          gateOpen = true;
+          if (noiseGateNode) {
+            noiseGateNode.gain.setTargetAtTime(1, ctx.currentTime, 0.015);
+          }
+        } else {
+          if (level >= noiseGateThreshold) {
+            gateOpen = true;
+            gateHoldUntil = now + 260;
+          } else if (gateOpen && now > gateHoldUntil && level < noiseGateThreshold * 0.75) {
+            gateOpen = false;
+          }
+          if (noiseGateNode) {
+            noiseGateNode.gain.setTargetAtTime(
+              gateOpen ? 1 : 0,
+              ctx.currentTime,
+              gateOpen ? 0.012 : 0.06
+            );
+          }
+        }
+
+        if (!settingsModal.classList.contains('hidden')) {
+          micMeterFill.style.width = `${Math.min(100, (level / 60) * 100)}%`;
+          micMeterFill.classList.toggle('open', gateOpen);
+        }
+
+        const nowSpeaking = noiseGateThreshold > 0 ? gateOpen : level > 10;
         if (nowSpeaking !== speaking) {
           speaking = nowSpeaking;
           broadcastState();
         }
-      }, 140);
+      }, 40);
     } catch {
       // Ignore if AudioContext unavailable
     }
@@ -626,7 +692,8 @@
     const audioConstraints = {
       echoCancellation,
       noiseSuppression,
-      autoGainControl: true,
+      // Disable AGC when noise suppression is active so browser doesn't boost fan/room hiss in silence
+      autoGainControl: !noiseSuppression,
     };
     if (selectedMicId) {
       audioConstraints.deviceId = { exact: selectedMicId };
@@ -654,16 +721,57 @@
 
     const ctx = getAudioContext();
     micSourceNode = ctx.createMediaStreamSource(rawMicStream);
+
+    if (!highPassNode) {
+      highPassNode = ctx.createBiquadFilter();
+      highPassNode.type = 'highpass';
+      highPassNode.Q.value = 0.7;
+    }
+    highPassNode.frequency.value = noiseSuppression ? 90 : 20;
+
+    if (!lowPassNode) {
+      lowPassNode = ctx.createBiquadFilter();
+      lowPassNode.type = 'lowpass';
+      lowPassNode.Q.value = 0.7;
+    }
+    lowPassNode.frequency.value = noiseSuppression ? 7500 : 20000;
+
     if (!micGainNode) {
       micGainNode = ctx.createGain();
     }
     micGainNode.gain.value = micGainPct / 100;
 
+    if (!micAnalyserNode) {
+      micAnalyserNode = ctx.createAnalyser();
+      micAnalyserNode.fftSize = 512;
+    }
+
+    if (!noiseGateNode) {
+      noiseGateNode = ctx.createGain();
+      noiseGateNode.gain.value = noiseGateThreshold === 0 ? 1 : 0;
+    }
+
+    if (!compressorNode) {
+      compressorNode = ctx.createDynamicsCompressor();
+      compressorNode.threshold.value = -18;
+      compressorNode.knee.value = 18;
+      compressorNode.ratio.value = 4;
+      compressorNode.attack.value = 0.005;
+      compressorNode.release.value = 0.15;
+    }
+
     if (!micDestNode) {
       micDestNode = ctx.createMediaStreamDestination();
     }
-    micSourceNode.connect(micGainNode);
-    micGainNode.connect(micDestNode);
+
+    // Chain: micSource -> highPass -> lowPass -> micGain -> analyser + noiseGate -> compressor -> micDest
+    micSourceNode.connect(highPassNode);
+    highPassNode.connect(lowPassNode);
+    lowPassNode.connect(micGainNode);
+    micGainNode.connect(micAnalyserNode);
+    micGainNode.connect(noiseGateNode);
+    noiseGateNode.connect(compressorNode);
+    compressorNode.connect(micDestNode);
 
     localAudioStream = micDestNode.stream;
     const newTrack = localAudioStream.getAudioTracks()[0];
@@ -671,7 +779,7 @@
       newTrack.enabled = !muted && !deafened;
     }
 
-    startVAD(localAudioStream);
+    startVAD(micAnalyserNode);
     await populateMicDevices();
 
     if (replaceInPeers && newTrack) {
@@ -1376,6 +1484,12 @@
     try {
       await acquireLocalMic(true);
     } catch {}
+  });
+
+  noiseGateSlider.addEventListener('input', () => {
+    noiseGateThreshold = Number(noiseGateSlider.value);
+    localStorage.setItem('litecord_noise_gate', String(noiseGateThreshold));
+    updateNoiseGateUI();
   });
 
   echoCancellationCb.addEventListener('change', async () => {

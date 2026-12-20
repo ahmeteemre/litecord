@@ -220,8 +220,21 @@
 
         <label class="checkbox-row">
           <input type="checkbox" id="noise-suppression-cb" checked />
-          <span>Gürültü Bastırma (Noise Suppression)</span>
+          <span>Gelişmiş Gürültü Bastırma (Filtre + Tarayıcı)</span>
         </label>
+
+        <div class="setting-group">
+          <div class="setting-label-row">
+            <label for="noise-gate-slider">Arka Plan Gürültü Kapısı (Ses Eşiği)</label>
+            <span id="noise-gate-label" class="setting-value">Orta (16)</span>
+          </div>
+          <div class="mic-meter-wrap">
+            <div id="mic-meter-fill" class="mic-meter-fill"></div>
+            <div id="mic-gate-marker" class="mic-gate-marker"></div>
+          </div>
+          <input id="noise-gate-slider" type="range" min="0" max="60" value="16" class="range-slider" />
+          <span class="setting-hint">Çubuk beyaz çizginin altındayken mikrofon arka plan sesini keser. Konuşurken yeşil yanacak şekilde ayarla.</span>
+        </div>
 
         <label class="checkbox-row">
           <input type="checkbox" id="echo-cancellation-cb" checked />

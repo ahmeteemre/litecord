@@ -978,3 +978,35 @@ html, body {
   background: var(--red);
   color: #fff;
 }
+
+/* Canlı Mikrofon Seviyesi & Gürültü Kapısı */
+.mic-meter-wrap {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--bg-darkest);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  margin-bottom: 2px;
+}
+
+.mic-meter-fill {
+  height: 100%;
+  width: 0%;
+  background: #6d737e;
+  transition: width 0.05s linear, background-color 0.1s;
+}
+
+.mic-meter-fill.open {
+  background: var(--green);
+}
+
+.mic-gate-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
